@@ -137,35 +137,17 @@ The query returns both title-only similarity and full text similarity. The final
 
 ## Technical Decisions
 
-**Why PostgreSQL?**
-PostgreSQL provides `pg_trgm` for text similarity, TIMESTAMPTZ for timezone-correct time handling, and UUIDs as primary keys — everything needed without external services.
+**Deterministic Weighted Scoring vs ML Models**
+Deterministic scoring makes matches fully explainable, auditable, and reproducible. A reviewer or user can see exactly why two reports scored a certain percentage. ML models produce opaque scores that are harder to explain, require training datasets, and introduce external service dependencies without meaningful benefit for structured attribute matching at this scale.
 
-**Why deterministic weighted scoring?**
-Deterministic scoring makes matches explainable. A reviewer can trace exactly why a score is what it is. ML models produce opaque scores that are harder to explain and require training data.
+**Dynamic Match Evaluation vs Stored Matches**
+Matches are calculated on-demand rather than stored in a persistent join table. This avoids cache invalidation complexity when scoring rules or weights change, and ensures that newly submitted reports immediately reflect in match results without background batch jobs or event pipelines.
 
-**Why dynamic match calculation?**
-Matches are not persisted because scoring rules can change. If weights are updated, all matches would need to be invalidated and recalculated. Dynamic calculation avoids this complexity at the cost of slightly higher per-request compute, which is acceptable at this scale.
+**In-Database Pre-filtering & Trigram Calculation**
+Time-window filtering and text trigram similarity calculations are pushed directly to PostgreSQL using GIN indexes (`gin_trgm_ops`). This minimizes data transfer over the wire and avoids loading irrelevant records into application memory, while keeping the final signal weighting in Go.
 
-**Why one `reports` table?**
-A single table keeps the schema and queries simple. The `type` column differentiates lost from found reports. Separate tables would duplicate most of the schema and complicate joins.
-
-**Why sqlc?**
-`sqlc` compiles raw SQL queries into type-safe, boilerplate-free Go code with zero runtime overhead or ORM magic. It guarantees query correctness at compile time against our PostgreSQL schema.
-
-**Why golang-migrate?**
-`golang-migrate/migrate/v4` provides robust, schema-tracked migrations (`schema_migrations` table) directly reading from embedded SQL files (`iofs` source).
-
-**Why ozzo-validation?**
-`ozzo-validation/v4` provides declarative, struct-level validation with idiomatic Go rules. It decouples validation logic from struct tags and supports custom rule functions and clean field-level error mapping.
-
-**Why google/uuid?**
-`github.com/google/uuid` is the standard, battle-tested Go UUID library, used for UUID parsing and type-safe integration with `sqlc`.
-
-**Why chi router?**
-`github.com/go-chi/chi` is a lightweight, idiomatic Go router that requires no code generation and works with the standard `net/http` package. It adds no heavy framework overhead.
-
-**Why no external ML service?**
-The problem scope is small and the matching signals are well-defined structured attributes. Adding an ML service would introduce latency, cost, and opacity without meaningful benefit over the trigram approach for this assessment.
+**Decoupled Scoring Domain Layer**
+The scoring and explanation logic is designed as a pure Go package with no database or HTTP dependencies. This architectural separation makes the core matching rules deterministic, isolated from I/O failures, and 100% testable via unit and BDD test suites.
 
 ---
 
